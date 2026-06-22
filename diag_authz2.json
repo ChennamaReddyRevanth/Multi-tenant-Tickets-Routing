@@ -1,0 +1,1 @@
+{"principalId": "admin@diagtest.com", "policyDocument": {"Version": "2012-10-17", "Statement": [{"Action": "execute-api:Invoke", "Effect": "Allow", "Resource": "arn:aws:execute-api:ap-south-1:911229172066:793152qwzh/prod/GET/auth/me"}]}, "context": {"email": "admin@diagtest.com", "org_id": "diagtest.com", "role": "ADMIN", "name": "Test Admin"}}
