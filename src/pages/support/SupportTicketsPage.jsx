@@ -1,4 +1,9 @@
 // src/pages/support/SupportTicketsPage.jsx
+// UPDATED:
+//  - Added COMPLETE to STATUS_FILTERS so support can see completed tickets
+//  - Status update bar hidden when ticket is COMPLETE (fully closed)
+//  - Resolved banner now explains employee must mark COMPLETE
+
 import React, { useEffect, useState } from "react";
 import { TicketAPI, fmtDate, teamLabel } from "../../api/api";
 import { PriorityBadge, StatusBadge, SlaBadge } from "../../components/Badges";
@@ -6,11 +11,9 @@ import EmptyState from "../../components/EmptyState";
 import { Loading } from "../../components/Spinner";
 import { useToast } from "../../context/ToastContext";
 
-const STATUS_FILTERS = ["ALL", "OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "ESCALATED"];
-const NEXT_STATUS = {
-  ASSIGNED: "IN_PROGRESS",
-  IN_PROGRESS: "RESOLVED",
-};
+const STATUS_FILTERS = ["ALL", "OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "ESCALATED", "COMPLETE"];
+const UPDATABLE_STATUSES = ["IN_PROGRESS", "RESOLVED", "ESCALATED"];
+const CLOSED_STATUSES = ["RESOLVED", "COMPLETE"];
 
 export default function SupportTicketsPage() {
   const [tickets, setTickets] = useState(null);
@@ -18,12 +21,10 @@ export default function SupportTicketsPage() {
   const [selected, setSelected] = useState(null);
   const [logs, setLogs] = useState(null);
   const [updating, setUpdating] = useState(false);
+  const [newStatus, setNewStatus] = useState("");
   const toast = useToast();
 
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter]);
+  useEffect(() => { load(); }, [filter]);
 
   async function load() {
     try {
@@ -38,23 +39,25 @@ export default function SupportTicketsPage() {
 
   async function openTicket(t) {
     setSelected(t);
+    setNewStatus("");
     setLogs(null);
     try {
       const data = await TicketAPI.getById(t.ticket_id);
+      setSelected(data);
       setLogs(data.logs || []);
     } catch (err) {
       toast.error(err.message);
     }
   }
 
-  async function advanceStatus(t) {
-    const next = NEXT_STATUS[t.status];
-    if (!next) return;
+  async function applyStatus() {
+    if (!newStatus || newStatus === selected.status) return;
     setUpdating(true);
     try {
-      await TicketAPI.updateStatus(t.ticket_id, next);
-      toast.success(`Ticket ${t.ticket_id} → ${next.replace(/_/g, " ")}`);
-      setSelected((s) => (s ? { ...s, status: next } : s));
+      await TicketAPI.updateStatus(selected.ticket_id, newStatus);
+      toast.success(`Ticket ${selected.ticket_id} → ${newStatus.replace(/_/g, " ")}`);
+      setSelected((s) => ({ ...s, status: newStatus }));
+      setNewStatus("");
       load();
     } catch (err) {
       toast.error(err.message);
@@ -69,7 +72,9 @@ export default function SupportTicketsPage() {
     <div className="page">
       <div className="page-header">
         <h1>Tickets Queue</h1>
-        <p className="text-muted">{tickets.length} ticket{tickets.length !== 1 ? "s" : ""}</p>
+        <p className="text-muted">
+          {tickets.length} ticket{tickets.length !== 1 ? "s" : ""}
+        </p>
       </div>
 
       <div className="filter-bar">
@@ -102,19 +107,17 @@ export default function SupportTicketsPage() {
             </thead>
             <tbody>
               {tickets.map((t) => (
-                <tr key={t.ticket_id} onClick={() => openTicket(t)}>
+                <tr
+                  key={t.ticket_id}
+                  onClick={() => openTicket(t)}
+                  style={{ opacity: t.status === "COMPLETE" ? 0.6 : 1 }}
+                >
                   <td className="ticket-id">{t.ticket_id}</td>
                   <td>{t.title}</td>
-                  <td>
-                    <PriorityBadge p={t.priority} />
-                  </td>
-                  <td>
-                    <StatusBadge s={t.status} />
-                  </td>
+                  <td><PriorityBadge p={t.priority} /></td>
+                  <td><StatusBadge s={t.status} /></td>
                   <td className="text-muted">{t.created_by}</td>
-                  <td>
-                    <SlaBadge deadline={t.sla_deadline} status={t.status} />
-                  </td>
+                  <td><SlaBadge deadline={t.sla_deadline} status={t.status} /></td>
                   <td className="text-muted">{fmtDate(t.created_at)}</td>
                 </tr>
               ))}
@@ -130,9 +133,7 @@ export default function SupportTicketsPage() {
               <h3>
                 <span className="ticket-id">{selected.ticket_id}</span> — {selected.title}
               </h3>
-              <button className="modal-close" onClick={() => setSelected(null)}>
-                ×
-              </button>
+              <button className="modal-close" onClick={() => setSelected(null)}>×</button>
             </div>
 
             <div className="modal-body">
@@ -167,15 +168,40 @@ export default function SupportTicketsPage() {
                 </div>
               </div>
 
-              {NEXT_STATUS[selected.status] && (
-                <button
-                  className="btn btn-primary"
-                  style={{ marginTop: 16 }}
-                  disabled={updating}
-                  onClick={() => advanceStatus(selected)}
-                >
-                  Mark as {NEXT_STATUS[selected.status].replace(/_/g, " ")}
-                </button>
+              {/* Status update — hidden when COMPLETE or RESOLVED */}
+              {!CLOSED_STATUSES.includes(selected.status) && (
+                <div className="status-update-bar">
+                  <select
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value)}
+                    className="status-select"
+                  >
+                    <option value="">— Update status —</option>
+                    {UPDATABLE_STATUSES.filter((s) => s !== selected.status).map((s) => (
+                      <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
+                    ))}
+                  </select>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={!newStatus || updating}
+                    onClick={applyStatus}
+                  >
+                    {updating ? "Updating..." : "Apply"}
+                  </button>
+                </div>
+              )}
+
+              {selected.status === "RESOLVED" && (
+                <div className="resolved-banner">
+                  ✅ Marked as Resolved. A confirmation email has been sent to the employee
+                  asking them to mark the ticket as <strong>COMPLETE</strong> in their portal.
+                </div>
+              )}
+
+              {selected.status === "COMPLETE" && (
+                <div className="resolved-banner" style={{ background: "rgba(34,197,94,0.15)" }}>
+                  🎉 This ticket is fully closed. The employee confirmed their issue is resolved.
+                </div>
               )}
 
               <h4 style={{ marginTop: 20 }}>Activity</h4>
@@ -188,8 +214,12 @@ export default function SupportTicketsPage() {
                   {logs.map((l, i) => (
                     <div key={i} className="log-item">
                       <span className="log-action">{l.action}</span>
-                      <span className="text-muted"> by {l.performed_by} · {fmtDate(l.timestamp)}</span>
-                      {l.detail && <div className="text-muted log-detail">{l.detail}</div>}
+                      <span className="text-muted">
+                        {" "}by {l.performed_by} · {fmtDate(l.timestamp)}
+                      </span>
+                      {l.detail && (
+                        <div className="text-muted log-detail">{l.detail}</div>
+                      )}
                     </div>
                   ))}
                 </div>
